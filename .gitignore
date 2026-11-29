@@ -18,3 +18,8 @@ benchmark/.corpus/
 benchmark/.streams/
 benchmark/.build/
 benchmark/.work/
+
+# Fuzz target builds and corpora (fuzz.roc), and roc-star's reports
+.fuzz/
+.roc-fuzz/
+.roc-star/
