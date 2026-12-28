@@ -666,6 +666,8 @@ Inflate := [].{
 			$i = $i + 1
 		}
 
+		bitsleft = $bitsleft
+		overread = $overread
 		precode_built = Inflate.build_decode_table(
 			$precode_lens,
 			19,
@@ -674,7 +676,7 @@ Inflate := [].{
 			7,
 			False,
 			List.repeat(0.U32, Inflate.precode_enough),
-		) ? |_| Inflate.bad_data($bitsleft, $overread)
+		) ? |_| Inflate.bad_data(bitsleft, overread)
 		precode_table = precode_built.table
 		# Every precode lookup below masks with 127, so bounding the table
 		# once keeps the per-symbol reads in bounds.
