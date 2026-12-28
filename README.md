@@ -14,8 +14,8 @@ View the API documentation at [https://niclas-ahden.github.io/roc-deflate/](http
 
 ```roc
 app [main!] {
-    pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-    deflate: "https://github.com/niclas-ahden/roc-deflate/releases/download/0.5.1/Cw6pRiwXiLWXafQSc7asFE4wVWQjmaEwXSQW9UAaybpn.tar.zst",
+    pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+    deflate: "https://github.com/niclas-ahden/roc-deflate/releases/download/0.5.2/5Nwtp9pXWzE4NfGX9r999YtMKr9EaZvmveMZT7MwbUoQ.tar.zst",
 }
 
 import pf.Stdout
