@@ -9,9 +9,6 @@ case "$RUNNER_OS" in
     sudo apt-get update
     sudo apt-get install -y libdeflate-tools
     ;;
-  macOS)
-    brew install libdeflate
-    ;;
   Windows)
     echo "No libdeflate-gzip on Windows, the harness skips the comparison"
     exit 0
