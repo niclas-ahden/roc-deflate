@@ -42,35 +42,37 @@ HuffmanEncode := [].{
 	heapify_subtree = |a0, base, length, subtree_idx| {
 		var $a = a0
 		v = List.get($a, base + subtree_idx - 1) ?? 0
-		var $parent_idx = subtree_idx
+		# The walk itself uses 0-based indices, where the children of `i` are
+		# `i * 2 + 1` and `i * 2 + 2`, so each step down is visibly a step up.
+		var $parent = subtree_idx - 1
 		var $sifting = True
 		while $sifting {
-			child_idx0 = $parent_idx * 2
-			if child_idx0 > length {
+			left = $parent * 2 + 1
+			if left >= length {
 				$sifting = False
 			} else {
 				# Take the greater of the two children.
-				child_idx =
-					if child_idx0 < length
-						and (List.get($a, base + child_idx0) ?? 0)
-							> (List.get($a, base + child_idx0 - 1) ?? 0) {
-						child_idx0 + 1
+				child_at =
+					if left + 1 < length
+						and (List.get($a, base + left + 1) ?? 0)
+							> (List.get($a, base + left) ?? 0) {
+						left + 1
 					} else {
-						child_idx0
+						left
 					}
-				child = List.get($a, base + child_idx - 1) ?? 0
+				child = List.get($a, base + child_at) ?? 0
 				if v >= child {
 					$sifting = False
 				} else {
-					$a = match List.set($a, base + $parent_idx - 1, child) {
+					$a = match List.set($a, base + $parent, child) {
 						Ok(next) => next
 						Err(_) => crash "HuffmanEncode.heapify_subtree: a index out of bounds"
 					}
-					$parent_idx = child_idx
+					$parent = child_at
 				}
 			}
 		}
-		match List.set($a, base + $parent_idx - 1, v) {
+		match List.set($a, base + $parent, v) {
 			Ok(next) => next
 			Err(_) => crash "HuffmanEncode.heapify_subtree: a index out of bounds"
 		}
@@ -313,7 +315,7 @@ HuffmanEncode := [].{
 				Ok(next) => next
 				Err(_) => crash "HuffmanEncode.compute_length_counts: len_counts index out of bounds"
 			}
-			$node_plus_1 = node
+			$node_plus_1 = $node_plus_1 - 1
 		}
 		{ a: $a, len_counts: $len_counts }
 	}

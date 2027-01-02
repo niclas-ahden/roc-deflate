@@ -139,18 +139,18 @@
       },
       "locked": {
         "dir": "src",
-        "lastModified": 1798443729,
-        "narHash": "sha256-+IMfv+M8vdUU61hOmW8z8y/yiktP7l+C76GTuM9bjAA=",
+        "lastModified": 1798898604,
+        "narHash": "sha256-zjiN1G3BNx84pRjvaxHw510R+lW+azNor4QUogtWvE8=",
         "owner": "roc-lang",
         "repo": "roc",
-        "rev": "23ebd0ab79719f589a42fc73aca69155209100a3",
+        "rev": "eb99757ab00245a4bf365d5a64098ce701fe49dc",
         "type": "github"
       },
       "original": {
         "dir": "src",
         "owner": "roc-lang",
         "repo": "roc",
-        "rev": "23ebd0ab79719f589a42fc73aca69155209100a3",
+        "rev": "eb99757ab00245a4bf365d5a64098ce701fe49dc",
         "type": "github"
       }
     },

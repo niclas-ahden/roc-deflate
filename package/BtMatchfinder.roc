@@ -195,13 +195,13 @@ BtMatchfinder := [].{
 		var $best_gt_len = 0.U64
 		var $len = 0.U64
 		var $best_len = 3.U64
-		var $walking = 1.U64
+		var $walking = True
 
 		# The walk continues only while the match in hand is shorter than
 		# `nice_len`, which is at most `max_len`, so the length test is always
 		# true here. Testing it at the head states the bound every read in the
 		# walk needs.
-		while $walking == 1 and $len < max_len {
+		while $walking and $len < max_len {
 			# The candidate's distance back is the current position less the
 			# node's, which for a node in the window is 1 to 32767, so the mask
 			# changes nothing and the saturating subtract never saturates. Both
@@ -232,7 +232,7 @@ BtMatchfinder := [].{
 							Ok(next) => next
 							Err(_) => crash "BtMatchfinder.get_matches: tables index out of bounds"
 						}
-						$walking = 0
+						$walking = False
 					} else {
 					}
 				} else {
@@ -240,7 +240,7 @@ BtMatchfinder := [].{
 			} else {
 			}
 
-			if $walking == 1 {
+			if $walking {
 				ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
 				if (List.get(input, match_at.plus_wrap($len)) ?? 0) < (List.get(input, in_next.plus_wrap($len)) ?? 0) {
 					# This node sorts before the current position, so it and its
@@ -280,7 +280,7 @@ BtMatchfinder := [].{
 						Ok(next) => next
 						Err(_) => crash "BtMatchfinder.get_matches: tables index out of bounds"
 					}
-					$walking = 0
+					$walking = False
 				} else {
 				}
 			} else {
@@ -371,13 +371,13 @@ BtMatchfinder := [].{
 		var $best_lt_len = 0.U64
 		var $best_gt_len = 0.U64
 		var $len = 0.U64
-		var $walking = 1.U64
+		var $walking = True
 
 		# The walk continues only while the match in hand is shorter than
 		# `nice_len`, which is at most `nice_len`, so the length test is always
 		# true here. Testing it at the head states the bound every read in the
 		# walk needs.
-		while $walking == 1 and $len < nice_len {
+		while $walking and $len < nice_len {
 			# The candidate's distance back is the current position less the
 			# node's, which for a node in the window is 1 to 32767, so the mask
 			# changes nothing and the saturating subtract never saturates. Both
@@ -399,13 +399,13 @@ BtMatchfinder := [].{
 						Ok(next) => next
 						Err(_) => crash "BtMatchfinder.skip_byte: tables index out of bounds"
 					}
-					$walking = 0
+					$walking = False
 				} else {
 				}
 			} else {
 			}
 
-			if $walking == 1 {
+			if $walking {
 				ns = $node.to_u64().bitwise_and(32767).times_wrap(2)
 				if (List.get(input, match_at.plus_wrap($len)) ?? 0) < (List.get(input, in_next.plus_wrap($len)) ?? 0) {
 					$mf = match List.set($mf, $pending_lt, $node) {
@@ -443,7 +443,7 @@ BtMatchfinder := [].{
 						Ok(next) => next
 						Err(_) => crash "BtMatchfinder.skip_byte: tables index out of bounds"
 					}
-					$walking = 0
+					$walking = False
 				} else {
 				}
 			} else {
