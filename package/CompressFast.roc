@@ -50,8 +50,8 @@ CompressFast := [].{
 		# the run terminator, and clearing the list afterwards keeps the capacity.
 		var $seqs = List.with_capacity(CompressFast.fast_seq_store_length + 1)
 
-		var $blocking = 1.U64
-		while $blocking == 1 {
+		var $blocking = True
+		while $blocking {
 			in_block_begin = $in_next
 			in_max_block_end = CompressLazy.choose_max_block_end(
 				$in_next,
@@ -73,34 +73,34 @@ CompressFast := [].{
 			# the input end, a match is at least three bytes, and every run length
 			# and symbol count stays below the block length, so a checked add or
 			# subtract here would only put an overflow branch on every position.
-			var $in_block = 1.U64
-			while $in_block == 1 {
+			# A pass either ends the block or moves the cursor, by a scan of
+			# literals or by a match.
+			var $in_block = True
+			while $in_block {
 				remaining = in_end.minus_wrap($in_next)
-				var $searched = 1.U64
-				if remaining < DeflateTables.max_match_len {
+				if remaining < DeflateTables.max_match_len and remaining < HtMatchfinder.required_nbytes {
+					# Too little left to hash, so the rest are literals.
 					$max_len = remaining
-					if $max_len < HtMatchfinder.required_nbytes {
-						# Too little left to hash, so the rest are literals.
-						var $left = $max_len
-						while $left > 0 {
-							lit = (List.get(input, $in_next) ?? 0).to_u64()
-							lit_count = (List.get($freqs_litlen, lit) ?? 0).plus_wrap(1)
-							$freqs_litlen = match List.set($freqs_litlen, lit, lit_count) {
-								Ok(next) => next
-								Err(_) => crash "CompressFast.compress: freqs_litlen index out of bounds"
-							}
-							$in_next = $in_next.plus_wrap(1)
-							$left = $left.minus_wrap(1)
+					var $left = $max_len
+					while $left > 0 {
+						lit = (List.get(input, $in_next) ?? 0).to_u64()
+						lit_count = (List.get($freqs_litlen, lit) ?? 0).plus_wrap(1)
+						$freqs_litlen = match List.set($freqs_litlen, lit, lit_count) {
+							Ok(next) => next
+							Err(_) => crash "CompressFast.compress: freqs_litlen index out of bounds"
 						}
-						$searched = 0
-						$in_block = 0
-					} else {
-						$nice_len = $nice_len.min($max_len)
+						$in_next = $in_next + 1
+						$left = $left - 1
 					}
+					# The input is used up, so this block is the last.
+					$blocking = False
+					$in_block = False
 				} else {
-				}
-
-				if $searched == 1 {
+					if remaining < DeflateTables.max_match_len {
+						$max_len = remaining
+						$nice_len = $nice_len.min($max_len)
+					} else {
+					}
 					# Slide the table when the window has moved one whole window past
 					# the base.
 					if $in_next.minus_wrap($base) == Matchfinder.window_size {
@@ -120,98 +120,92 @@ CompressFast := [].{
 						crash "CompressFast.compress: scan past the input or hash table too short"
 					} else {
 					}
-					# The scan only probes the position's bucket and stops at the first
-					# candidate whose four bytes agree, leaving the match extension to
-					# run once below. That keeps nothing but the cursor, the hash, and
-					# the tables live on the per-literal path: on a 16-register machine
-					# one more value there spills the cursor to the stack, putting a
-					# store and reload on every literal's critical path.
-					scan_start = $in_next
-					var $found_node0 = 0.U16
-					var $found_node1 = 0.U16
-					var $found0 = False
-					var $found = False
-					while $in_next < scan_end and !$found {
-						cur_pos = $in_next.minus_wrap($base)
-						seq = U32.from_le_bytes(input, $in_next) ?? 0
-						slot0 = $nh.bitwise_and(0x7FFF).times_wrap(2)
-						$nh = Matchfinder.lz_hash(U32.from_le_bytes(input, $in_next.plus_wrap(1)) ?? 0, HtMatchfinder.hash_order)
-						$tab = List.prefetched($tab, $nh.times_wrap(2))
-						cur_node0 = List.get($tab, slot0) ?? 0
-						cur_node1 = List.get($tab, slot0.plus_wrap(1)) ?? 0
-						$tab = match List.set($tab, slot0, cur_pos.plus_wrap(Matchfinder.node_bias).to_u16_wrap()) {
-							Ok(next) => next
-							Err(_) => crash "CompressFast.compress: tab index out of bounds"
-						}
-						# Read both entries before updating this bucket. Even an expired
-						# first entry can replace the second: the second is older, so it
-						# cannot be a valid candidate when the first has expired.
-						$tab = match List.set($tab, slot0.plus_wrap(1), cur_node0) {
-							Ok(next) => next
-							Err(_) => crash "CompressFast.compress: tab index out of bounds"
-						}
-						if cur_node0.to_u64() > cur_pos {
-							if (U32.from_le_bytes(input, Matchfinder.node_index($base, cur_node0)) ?? 0) == seq {
-								$found0 = True
-								$found = True
-							} else if cur_node1.to_u64() > cur_pos
-								and (U32.from_le_bytes(input, Matchfinder.node_index($base, cur_node1)) ?? 0) == seq {
-								$found = True
-							} else {
-							}
-							$found_node0 = cur_node0
-							$found_node1 = cur_node1
-						} else {
-						}
-						if !$found {
-							lit = (List.get(input, $in_next) ?? 0).to_u64()
-							lit_count = (List.get($freqs_litlen, lit) ?? 0).plus_wrap(1)
-							$freqs_litlen = match List.set($freqs_litlen, lit, lit_count) {
-								Ok(next) => next
-								Err(_) => crash "CompressFast.compress: freqs_litlen index out of bounds"
-							}
-							$in_next = $in_next.plus_wrap(1)
-						} else {
-						}
-					}
-
+					# The scan only probes the position's bucket. A position it does not
+					# cover, near the input's end or where a slide is due, is searched with
+					# the general routine instead. Either way the cursor moves: past a
+					# literal, or past the match that is found.
 					var $found_len = 0.U64
 					var $found_offset = 0.U64
-					if $found {
-						# The longest match among the bucket's candidates, as
-						# `HtMatchfinder.longest_match` finds it: the first entry if its
-						# four bytes agree, then the second if it can be longer.
-						cur_pos = $in_next.minus_wrap($base)
-						seq = U32.from_le_bytes(input, $in_next) ?? 0
-						if $found0 {
-							match0_at = Matchfinder.node_index($base, $found_node0)
-							$found_len = Matchfinder.lz_extend(input, $in_next, match0_at, 4, $max_len)
-							$found_offset = $in_next.minus_wrap(match0_at)
-							if $found_node1.to_u64() <= cur_pos or $found_len >= $nice_len {
-							} else {
-								match1_at = Matchfinder.node_index($base, $found_node1)
-								if (U32.from_le_bytes(input, match1_at) ?? 0) == seq
-									and (U32.from_le_bytes(input, match1_at.plus_wrap($found_len).minus_wrap(3)) ?? 0)
-										== (U32.from_le_bytes(input, $in_next.plus_wrap($found_len).minus_wrap(3)) ?? 0) {
-									len = Matchfinder.lz_extend(input, $in_next, match1_at, 4, $max_len)
-									if len > $found_len {
-										$found_len = len
+					if $in_next < scan_end {
+						var $scanning = True
+						while $scanning {
+							cur_pos = $in_next.minus_wrap($base)
+							seq = U32.from_le_bytes(input, $in_next) ?? 0
+							slot0 = $nh.bitwise_and(0x7FFF).times_wrap(2)
+							$nh = Matchfinder.lz_hash(U32.from_le_bytes(input, $in_next.plus_wrap(1)) ?? 0, HtMatchfinder.hash_order)
+							$tab = List.prefetched($tab, $nh.times_wrap(2))
+							cur_node0 = List.get($tab, slot0) ?? 0
+							cur_node1 = List.get($tab, slot0.plus_wrap(1)) ?? 0
+							$tab = match List.set($tab, slot0, cur_pos.plus_wrap(Matchfinder.node_bias).to_u16_wrap()) {
+								Ok(next) => next
+								Err(_) => crash "CompressFast.compress: tab index out of bounds"
+							}
+							# Read both entries before updating this bucket. Even an expired
+							# first entry can replace the second: the second is older, so it
+							# cannot be a valid candidate when the first has expired.
+							$tab = match List.set($tab, slot0.plus_wrap(1), cur_node0) {
+								Ok(next) => next
+								Err(_) => crash "CompressFast.compress: tab index out of bounds"
+							}
+							# The longest match among the bucket's candidates, as
+							# `HtMatchfinder.longest_match` finds it: the first entry if its
+							# four bytes agree, then the second if it can be longer.
+							var $hit = False
+							if cur_node0.to_u64() > cur_pos {
+								match0_at = Matchfinder.node_index($base, cur_node0)
+								if (U32.from_le_bytes(input, match0_at) ?? 0) == seq {
+									$hit = True
+									$found_len = Matchfinder.lz_extend(input, $in_next, match0_at, 4, $max_len)
+									$found_offset = $in_next.minus_wrap(match0_at)
+									if cur_node1.to_u64() <= cur_pos or $found_len >= $nice_len {
+									} else {
+										match1_at = Matchfinder.node_index($base, cur_node1)
+										if (U32.from_le_bytes(input, match1_at) ?? 0) == seq
+											and (U32.from_le_bytes(input, match1_at.plus_wrap($found_len).minus_wrap(3)) ?? 0)
+												== (U32.from_le_bytes(input, $in_next.plus_wrap($found_len).minus_wrap(3)) ?? 0) {
+											len = Matchfinder.lz_extend(input, $in_next, match1_at, 4, $max_len)
+											if len > $found_len {
+												$found_len = len
+												$found_offset = $in_next.minus_wrap(match1_at)
+											} else {
+											}
+										} else {
+										}
+									}
+								} else if cur_node1.to_u64() > cur_pos {
+									match1_at = Matchfinder.node_index($base, cur_node1)
+									if (U32.from_le_bytes(input, match1_at) ?? 0) == seq {
+										$hit = True
+										$found_len = Matchfinder.lz_extend(input, $in_next, match1_at, 4, $max_len)
 										$found_offset = $in_next.minus_wrap(match1_at)
 									} else {
 									}
 								} else {
 								}
+							} else {
 							}
-						} else {
-							match1_at = Matchfinder.node_index($base, $found_node1)
-							$found_len = Matchfinder.lz_extend(input, $in_next, match1_at, 4, $max_len)
-							$found_offset = $in_next.minus_wrap(match1_at)
+							if $hit {
+								if $found_len != 0 {
+									$in_next = $in_next + $found_len
+								} else {
+									crash "CompressFast.compress: empty match"
+								}
+								$scanning = False
+							} else {
+								lit = (List.get(input, $in_next) ?? 0).to_u64()
+								lit_count = (List.get($freqs_litlen, lit) ?? 0).plus_wrap(1)
+								$freqs_litlen = match List.set($freqs_litlen, lit, lit_count) {
+									Ok(next) => next
+									Err(_) => crash "CompressFast.compress: freqs_litlen index out of bounds"
+								}
+								$in_next = $in_next + 1
+								if $in_next >= scan_end {
+									$scanning = False
+								} else {
+								}
+							}
 						}
-					} else if $in_next == scan_start {
-						# A position the scan does not cover, near the input's end or
-						# where a slide is due: search it with the general routine. A
-						# scan that ran to its end leaves its next position to the
-						# outer loop, which shortens the search there if it must.
+					} else {
 						found = HtMatchfinder.longest_match($tab, $base, $nh, input, $in_next, $max_len, $nice_len)
 						$tab = found.hash_tab
 						$base = found.in_cur_base
@@ -219,6 +213,7 @@ CompressFast := [].{
 						if found.length != 0 {
 							$found_len = found.length
 							$found_offset = found.offset
+							$in_next = $in_next + found.length
 						} else {
 							lit = (List.get(input, $in_next) ?? 0).to_u64()
 							lit_count = (List.get($freqs_litlen, lit) ?? 0).plus_wrap(1)
@@ -226,12 +221,13 @@ CompressFast := [].{
 								Ok(next) => next
 								Err(_) => crash "CompressFast.compress: freqs_litlen index out of bounds"
 							}
-							$in_next = $in_next.plus_wrap(1)
+							$in_next = $in_next + 1
 						}
-					} else {
 					}
 
 					if $found_len != 0 {
+						# The cursor is already past the match.
+						match_start = $in_next.minus_wrap($found_len)
 						length_slot = DeflateTables.length_slot($found_len)
 						offset_slot = DeflateTables.offset_slot($found_offset)
 						litlen_sym = DeflateTables.first_len_sym.plus_wrap(length_slot)
@@ -246,7 +242,7 @@ CompressFast := [].{
 							Err(_) => crash "CompressFast.compress: freqs_offset index out of bounds"
 						}
 						$seqs = List.append($seqs, {
-							litrunlen_and_length: $in_next.minus_wrap($run_start).to_u32_wrap().bitwise_or($found_len.to_u32_wrap().shl_wrap(BlockOut.seq_length_shift)),
+							litrunlen_and_length: match_start.minus_wrap($run_start).to_u32_wrap().bitwise_or($found_len.to_u32_wrap().shl_wrap(BlockOut.seq_length_shift)),
 							offset: $found_offset.to_u16_wrap(),
 							offset_slot: offset_slot.to_u16_wrap(),
 						})
@@ -255,13 +251,13 @@ CompressFast := [].{
 						# window slide or reaches the input's last bytes takes the general
 						# routine. Every other run is inserted here, where the table and
 						# hash are already at hand.
-						skip_end = $in_next.plus_wrap($found_len)
+						skip_end = $in_next
 						if in_end < 9
 							or in_end > List.len(input)
 							or skip_end.plus_wrap(HtMatchfinder.required_nbytes) > in_end
 							or skip_end.minus_wrap(1).minus_wrap($base) >= Matchfinder.window_size
 							or List.len($tab) < HtMatchfinder.table_size {
-							skipped = HtMatchfinder.skip_bytes($tab, $base, $nh, input, $in_next.plus_wrap(1), in_end, $found_len.minus_wrap(1))
+							skipped = HtMatchfinder.skip_bytes($tab, $base, $nh, input, match_start.plus_wrap(1), in_end, $found_len.minus_wrap(1))
 							$tab = skipped.hash_tab
 							$base = skipped.in_cur_base
 							$nh = skipped.next_hash
@@ -270,7 +266,7 @@ CompressFast := [].{
 							# the smaller of the two as the limit states that where the hash
 							# read below can use it.
 							skip_limit = skip_end.min(in_end - HtMatchfinder.required_nbytes)
-							var $skip_at = $in_next.plus_wrap(1)
+							var $skip_at = match_start.plus_wrap(1)
 							# The node is carried already biased.
 							var $skip_node = $skip_at.minus_wrap($base).plus_wrap(Matchfinder.node_bias)
 							# An offset-one match is a run of one byte. Every four-byte
@@ -306,22 +302,20 @@ CompressFast := [].{
 									Ok(next) => next
 									Err(_) => crash "CompressFast.compress: tab index out of bounds"
 								}
-								$skip_at = $skip_at.plus_wrap(1)
+								$skip_at = $skip_at + 1
 								$skip_node = $skip_node.plus_wrap(1)
 								$nh = Matchfinder.lz_hash(U32.from_le_bytes(input, $skip_at) ?? 0, HtMatchfinder.hash_order)
 							}
 							$tab = List.prefetched($tab, $nh.times_wrap(2))
 						}
-						$in_next = skip_end
 						$run_start = $in_next
 					} else {
 					}
 
 					if $in_next >= in_max_block_end or List.len($seqs) >= CompressFast.fast_seq_store_length {
-						$in_block = 0
+						$in_block = False
 					} else {
 					}
-				} else {
 				}
 			}
 
@@ -383,7 +377,7 @@ CompressFast := [].{
 			$s_offset_codewords = flushed.static_offset_codewords
 
 			if $in_next == in_end {
-				$blocking = 0
+				$blocking = False
 			} else {
 			}
 		}

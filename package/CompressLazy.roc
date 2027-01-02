@@ -297,6 +297,8 @@ CompressLazy := [].{
 		# the run terminator, and clearing the list afterwards keeps the capacity.
 		var $seqs = List.with_capacity(CompressLazy.seq_store_length + 1)
 
+		# Every block takes at least one byte, so the block count stays far
+		# below the cursor. Counting blocks states that the loop ends.
 		var $blocking = 1.U64
 		while $blocking == 1 {
 			in_block_begin = $in_next
@@ -337,6 +339,7 @@ CompressLazy := [].{
 			# window base never passes the cursor, and every run length and symbol
 			# count stays below the block length, so a checked add or subtract here
 			# would only put an overflow branch on every position.
+			# A pass either ends the block or moves the cursor.
 			var $in_block = 1.U64
 			while $in_block == 1 {
 				remaining = in_end.minus_wrap($in_next)
@@ -554,6 +557,11 @@ CompressLazy := [].{
 					}
 					if $found.length >= min_len
 						and ($found.length > DeflateTables.min_match_len or $found.offset <= 4096) {
+						if $found.length != 0 {
+							$in_next = $in_next + $found.length
+						} else {
+							crash "CompressLazy.compress_greedy: empty match"
+						}
 						$scanning = False
 					} else {
 						lit = (List.get(input, $in_next) ?? 0).to_u64()
@@ -570,7 +578,7 @@ CompressLazy := [].{
 						}
 						$num_new_observations = $num_new_observations.plus_wrap(1)
 						$litrunlen = $litrunlen.plus_wrap(1)
-						$in_next = $in_next.plus_wrap(1)
+						$in_next = $in_next + 1
 						# The scan also stops where the block-split check below
 						# would run, under exactly its conditions (libdeflate's
 						# `ready_to_check_block`). Stopping on the observation
@@ -589,6 +597,8 @@ CompressLazy := [].{
 
 				if $found.length >= min_len
 					and ($found.length > DeflateTables.min_match_len or $found.offset <= 4096) {
+					# The cursor is already past the match.
+					match_start = $in_next.minus_wrap($found.length)
 					length_slot = DeflateTables.length_slot($found.length)
 					offset_slot = DeflateTables.offset_slot($found.offset)
 					litlen_sym = DeflateTables.first_len_sym.plus_wrap(length_slot)
@@ -620,7 +630,7 @@ CompressLazy := [].{
 					# slide or reaches the input's last bytes takes the general routine.
 					# Every other run is inserted here, where the tables and hashes are
 					# already at hand.
-					skip_end = $in_next.plus_wrap($found.length)
+					skip_end = $in_next
 					if in_end < 9
 						or in_end > List.len(input)
 						or skip_end.plus_wrap(5) > in_end
@@ -628,7 +638,7 @@ CompressLazy := [].{
 						or (List.len($mf3) < HcMatchfinder.hash3_size or List.len($mf4) < HcMatchfinder.hash4_size or List.len($mfnext) < Matchfinder.window_size)
 						or $nh3 >= HcMatchfinder.hash3_size
 						or $nh4 >= HcMatchfinder.hash4_size {
-						skipped = match HcTables.skip_bytes($mf3, $mf4, $mfnext, $base, $nh3, $nh4, input, $in_next.plus_wrap(1), in_end, $found.length.minus_wrap(1)) {
+						skipped = match HcTables.skip_bytes($mf3, $mf4, $mfnext, $base, $nh3, $nh4, input, match_start.plus_wrap(1), in_end, $found.length.minus_wrap(1)) {
 							Ok(v) => v
 						}
 						$mf3 = skipped.head3
@@ -642,7 +652,7 @@ CompressLazy := [].{
 						# the smaller of the two as the limit states that where the hash
 						# read below can use it.
 						skip_limit = skip_end.min(in_end - 5)
-						var $skip_at = $in_next.plus_wrap(1)
+						var $skip_at = match_start.plus_wrap(1)
 						# The node is carried already biased. The bias is one window, so masking
 						# the biased node gives the position's chain slot as well.
 						var $skip_node = $skip_at.minus_wrap($base).plus_wrap(Matchfinder.node_bias)
@@ -663,7 +673,7 @@ CompressLazy := [].{
 									Ok(next) => next
 									Err(_) => crash "CompressLazy.compress_greedy: repeat chain index out of bounds"
 								}
-								$repeat_slot = $repeat_slot.plus_wrap(1)
+								$repeat_slot = $repeat_slot + 1
 							}
 							$skip_at = repeat_end
 							$skip_node = repeat_limit.plus_wrap(Matchfinder.node_bias)
@@ -696,14 +706,13 @@ CompressLazy := [].{
 								Ok(next) => next
 								Err(_) => crash "CompressLazy.compress_greedy: mf index out of bounds"
 							}
-							$skip_at = $skip_at.plus_wrap(1)
+							$skip_at = $skip_at + 1
 							$skip_node = $skip_node.plus_wrap(1)
 							skip_hashseq = U32.from_le_bytes(input, $skip_at) ?? 0
 							$nh3 = Matchfinder.lz_hash(skip_hashseq.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
 							$nh4 = Matchfinder.lz_hash(skip_hashseq, HcMatchfinder.hash4_order)
 						}
 					}
-					$in_next = $in_next.plus_wrap($found.length)
 					$mf3 = List.prefetched($mf3, $nh3)
 					$mf4 = List.prefetched($mf4, $nh4)
 				} else {
@@ -836,6 +845,8 @@ CompressLazy := [].{
 		# the run terminator, and clearing the list afterwards keeps the capacity.
 		var $seqs = List.with_capacity(CompressLazy.seq_store_length + 1)
 
+		# Every block takes at least one byte, so the block count stays far
+		# below the cursor. Counting blocks states that the loop ends.
 		var $blocking = 1.U64
 		while $blocking == 1 {
 			# Starting a new block.
@@ -878,6 +889,7 @@ CompressLazy := [].{
 			# window base never passes the cursor, and every run length and symbol
 			# count stays below the block length, so a checked add or subtract here
 			# would only put an overflow branch on every position.
+			# A pass either ends the block or moves the cursor.
 			var $in_block = 1.U64
 			while $in_block == 1 {
 				# Revise the minimum match length once enough of the block has
@@ -1109,9 +1121,9 @@ CompressLazy := [].{
 					}
 					$num_new_observations = $num_new_observations.plus_wrap(1)
 					$litrunlen = $litrunlen.plus_wrap(1)
-					$in_next = $in_next.plus_wrap(1)
+					$in_next = $in_next + 1
 				} else {
-					$in_next = $in_next.plus_wrap(1)
+					$in_next = $in_next + 1
 					var $cur_len = $found.length
 					var $cur_offset = $found.offset
 
@@ -1124,6 +1136,7 @@ CompressLazy := [].{
 						if $cur_len >= $nice_len {
 							# Long enough that looking further cannot pay.
 							$emit = 1
+							$matching = 0
 							$skip_after = $cur_len.minus_wrap(1)
 						} else {
 							remaining1 = in_end.minus_wrap($in_next)
@@ -1330,7 +1343,7 @@ CompressLazy := [].{
 
 								$nxt = { length: $best_len_n, offset: $in_next.minus_wrap($best_match_at_n) }
 							}
-							$in_next = $in_next.plus_wrap(1)
+							$in_next = $in_next + 1
 
 							better = $nxt.length >= $cur_len
 								and $nxt.length.to_i64_wrap().minus_wrap($cur_len.to_i64_wrap()).times_wrap(4)
@@ -1558,7 +1571,7 @@ CompressLazy := [].{
 
 									$nxt2 = { length: $best_len_m, offset: $in_next.minus_wrap($best_match_at_m) }
 								}
-								$in_next = $in_next.plus_wrap(1)
+								$in_next = $in_next + 1
 
 								better2 = $nxt2.length >= $cur_len
 									and $nxt2.length.to_i64_wrap().minus_wrap($cur_len.to_i64_wrap()).times_wrap(4)
@@ -1674,14 +1687,14 @@ CompressLazy := [].{
 											Ok(next) => next
 											Err(_) => crash "CompressLazy.compress: mf index out of bounds"
 										}
-										$skip_at = $skip_at.plus_wrap(1)
+										$skip_at = $skip_at + 1
 										$skip_node = $skip_node.plus_wrap(1)
 										skip_hashseq = U32.from_le_bytes(input, $skip_at) ?? 0
 										$nh3 = Matchfinder.lz_hash(skip_hashseq.bitwise_and(0xFFFFFF), HcMatchfinder.hash3_order)
 										$nh4 = Matchfinder.lz_hash(skip_hashseq, HcMatchfinder.hash4_order)
 									}
 								}
-								$in_next = $in_next.plus_wrap($skip_after)
+								$in_next = $in_next + $skip_after
 								$mf3 = List.prefetched($mf3, $nh3)
 								$mf4 = List.prefetched($mf4, $nh4)
 							} else {
